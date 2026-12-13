@@ -4,6 +4,7 @@
 
 - `models` and `doctor` report the Codex client version and add a note when it differs from the last tested one (0.177.3), as a reminder to re-check the model list, the app's default model and whether background threads stay out of the thread list.
 - Tested with Codex desktop app 26.1209 (Codex client 0.177.3), whose model list adds GPT-6.3-Astra as the new default. Background threads still don't appear in the app's thread list.
+- The Chinese README is removed; the README is English only, so there is one description to keep up to date.
 
 ## 0.1.0 (unreleased)
 

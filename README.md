@@ -1,7 +1,5 @@
 # codex-desktop-bridge
 
-[中文说明](README.zh-CN.md)
-
 A Claude Code skill that lets Claude hand a task, or part of one, to the **OpenAI Codex desktop app on Windows** and bring the answer back. Use it to get a second draft from GPT, have Codex check Claude's work, or give the same task to both and compare.
 
 Codex runs under your own ChatGPT account, with your Codex skills, plugins and `AGENTS.md`. No API key, Node or extra Python packages are needed: the skill uses the `codex.exe` that ships with the desktop app.
