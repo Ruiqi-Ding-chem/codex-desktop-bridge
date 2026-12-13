@@ -70,7 +70,7 @@ python -I "$env:USERPROFILE\.claude\skills\codex-bridge\scripts\codex_task.py" d
 - 如果应用当前打开着某条对话，Codex 会拒绝在后台往这条对话里追加消息。脚本会返回 `blocked`，什么都不改，这时可以改用可见模式追问。
 - `codex exec` 是 OpenAI 为脚本调用写了文档的命令。`codex://` 链接和应用数据库的结构没有公开文档，应用更新后可能变化。如果更新后出了问题，请先运行 `doctor`，然后开一个 issue。
 
-测试环境：Windows 11，Codex 桌面应用 26.1111（codex-cli 0.169.1）。
+测试环境：Windows 11，Codex 桌面应用 26.1111（codex-cli 0.169.1）和 26.1209（Codex client 0.177.3）。如果你的 Codex 版本和最近测试的版本不同，`models` 和 `doctor` 会加一条提醒，提示重新检查模型列表、默认模型和上面说的对话列表行为。
 
 ## 隐私与安全
 

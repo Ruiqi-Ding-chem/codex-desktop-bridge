@@ -189,6 +189,19 @@ class TestModels(Base):
     def test_models_without_cache(self):
         self.assertIn('models_error', self.call('models'))
 
+    def test_version_note(self):
+        path = os.path.join(self.home, 'models_cache.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'client_version': ct.TESTED_CLIENT_VERSION, 'models': []}, f)
+        res = self.call('models')
+        self.assertEqual(res['codex_client_version'], ct.TESTED_CLIENT_VERSION)
+        self.assertNotIn('note', res)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'client_version': '9.9.9', 'models': []}, f)
+        res = self.call('models')
+        self.assertIn('9.9.9', res['note'])
+        self.assertIn('thread list', res['note'])
+
 
 class TestBackground(Base):
     def test_run(self):
