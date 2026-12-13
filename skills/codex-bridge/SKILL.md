@@ -69,7 +69,7 @@ Run `doctor`. It reports where `codex.exe` is, the Codex version, whether Codex 
 
 - `doctor`: check the setup.
 - `projects`: list app projects with their folders.
-- `models`: list model slugs, effort levels and the app's defaults.
+- `models`: list model slugs, effort levels, the app's defaults and the Codex client version. If it prints a `note`, Codex has been updated since this script was tested: check once whether the model list or the app's default model changed and whether background threads still stay out of the thread list, and tell the user what changed. A version change is the trigger; no periodic checks are needed.
 - `run --project P --prompt-file F [--model M] [--effort E] [--sandbox read-only|workspace-write] [--image IMG] [--ephemeral] [--open] [--timeout S]`
 - `visible --project P --prompt-file F [--wait S | --no-wait]`
 - `visible --session ID --prompt-file F [--wait S | --no-wait]`: follow-up prefilled in an existing thread.

@@ -70,7 +70,7 @@ The script prints JSON for Claude to read. It writes nothing itself: Codex keeps
 - If the app has a thread open, Codex refuses a background follow-up to it. The script reports this as `blocked` and changes nothing, and the visible follow-up works instead.
 - `codex exec` is documented by OpenAI for scripting. The `codex://` links and the app's database layout are not documented and may change with app updates. If something breaks after an update, run `doctor` and please open an issue.
 
-Tested with Codex desktop app 26.1111 (codex-cli 0.169.1) on Windows 11.
+Tested with Codex desktop app 26.1111 (codex-cli 0.169.1) and 26.1209 (Codex client 0.177.3) on Windows 11. `models` and `doctor` add a note when your Codex version differs from the last tested one, as a reminder to re-check the model list, the default model and the thread-list behaviour above.
 
 ## Privacy and safety
 

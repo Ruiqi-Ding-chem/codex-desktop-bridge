@@ -26,7 +26,7 @@ writes files only if you pass --sandbox workspace-write. No copies of answers ar
 """
 import argparse, glob, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time, urllib.parse
 
-__version__ = '0.1.0'
+__version__ = '0.1.1'
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -38,6 +38,10 @@ CODEX_HOME = os.environ.get('CODEX_HOME') or os.path.join(os.path.expanduser('~'
 SESSIONS = os.path.join(CODEX_HOME, 'sessions')
 APP_PROCESS_NAMES = ('ChatGPT', 'Codex')   # the desktop app's main process, depending on the app version
 URL_LIMIT = 8000                           # longer codex:// links are not passed on reliably
+# The Codex client version (models_cache.json "client_version") this script was last tested with. When the
+# installed version differs, `models` and `doctor` add a note: re-check the model list, the app's default
+# model, and whether background threads still stay out of the app's thread list.
+TESTED_CLIENT_VERSION = '0.177.3'
 
 
 # ---------- helpers ----------
@@ -241,8 +245,28 @@ def thread_link(session_id):
 
 
 # ---------- commands ----------
+def client_version():
+    try:
+        with open(os.path.join(CODEX_HOME, 'models_cache.json'), encoding='utf-8') as f:
+            return json.load(f).get('client_version')
+    except Exception:
+        return None
+
+
+def version_note(v):
+    if v and v != TESTED_CLIENT_VERSION:
+        return ('Codex %s is newer or older than %s, the version this script was last tested with. Things that '
+                "can change with an update: the model list, the app's default model, and whether background "
+                'threads stay out of the thread list. Check them once and tell the user what changed.'
+                % (v, TESTED_CLIENT_VERSION))
+    return None
+
+
 def cmd_doctor(a):
     res = {'script_version': __version__, 'codex_home': CODEX_HOME, 'codex_home_exists': os.path.isdir(CODEX_HOME)}
+    res['codex_client_version'], res['tested_client_version'] = client_version(), TESTED_CLIENT_VERSION
+    if version_note(res['codex_client_version']):
+        res['note'] = version_note(res['codex_client_version'])
     exe = find_codex_exe()
     res['codex_exe'] = exe
     if exe:
@@ -278,6 +302,9 @@ def cmd_models(a):
     try:
         with open(os.path.join(CODEX_HOME, 'models_cache.json'), encoding='utf-8') as f:
             raw = json.load(f)
+        res['codex_client_version'] = raw.get('client_version')
+        if version_note(raw.get('client_version')):
+            res['note'] = version_note(raw.get('client_version'))
         for m in raw.get('models', []):
             if m.get('visibility') == 'list':
                 res['models'][m['slug']] = {
