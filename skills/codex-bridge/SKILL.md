@@ -50,9 +50,11 @@ Run `doctor`. It reports where `codex.exe` is, the Codex version, whether Codex 
    python -I "<this skill's folder>/scripts/codex_task.py" visible --project "My project" --prompt-file task.txt
    ```
    In visible mode, tell the user the prefilled thread is open in the Codex app: they can edit the prompt or switch the model, then press Send. The command waits up to `--wait` seconds (default 1800) and returns the answer.
+
+   The app link gives no thread id, so the script finds the new thread by its first message. It returns an `answer` only when exactly one new thread in that folder has exactly your prompt. If the `status` starts with `needs confirmation` (the user edited the prompt, or sent the same prompt twice), there is no answer: show the user the `candidates` and ask which thread is theirs, then run `read <session_id>`. Don't pick one yourself. If none is theirs, they haven't sent it yet, so run `visible` again. For several tasks at once, background mode is the better fit: each run is tied to its own session id.
 5. **Follow-ups go into the same thread** when the user wants Codex to keep its context:
    - Background: `continue <session_id> --prompt-file F`, optionally with `--model` or `--effort`. This works for any thread, including ones started in the app. If the app has that thread open, Codex refuses a second writer and changes nothing; the result then carries `blocked`, and you switch to the visible way.
-   - Visible: `visible --session <session_id> --prompt-file F` prefills the next message in that thread. The user sends it and the answer comes back.
+   - Visible: `visible --session <session_id> --prompt-file F` prefills the next message in that thread. The user sends it and the answer comes back. If `prompt_matched` is false, the answer is to a different message (`sent_message`): tell the user instead of treating it as the answer to yours.
    - Take the session id from an earlier result. Otherwise ask the user which thread they mean.
 6. **Report.** Say which model and effort actually ran (from the JSON, not from what you asked for), give or summarise the answer, and offer `open <session_id>` to show the thread. Treat the answer as a colleague's work and check it before relying on it. When comparing answers, judge them on their merits and say where they disagree.
 

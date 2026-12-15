@@ -26,7 +26,7 @@ writes files only if you pass --sandbox workspace-write. No copies of answers ar
 """
 import argparse, glob, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time, urllib.parse
 
-__version__ = '0.1.1'
+__version__ = '0.1.2'
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -38,6 +38,9 @@ CODEX_HOME = os.environ.get('CODEX_HOME') or os.path.join(os.path.expanduser('~'
 SESSIONS = os.path.join(CODEX_HOME, 'sessions')
 APP_PROCESS_NAMES = ('ChatGPT', 'Codex')   # the desktop app's main process, depending on the app version
 URL_LIMIT = 8000                           # longer codex:// links are not passed on reliably
+POLL_SECONDS = 5                           # visible mode: how often to look for the answer
+EDIT_GRACE_SECONDS = 60                    # visible mode: wait this long for the exact prompt before
+                                           # asking about a thread that looks like an edited version
 # The Codex client version (models_cache.json "client_version") this script was last tested with. When the
 # installed version differs, `models` and `doctor` add a note: re-check the model list, the app's default
 # model, and whether background threads still stay out of the app's thread list.
@@ -236,6 +239,62 @@ def run_codex(cmd, prompt, folder, timeout):
     return r.returncode, stdout, text, round(time.time() - t0)
 
 
+def squash(text):
+    return ' '.join((text or '').split())
+
+
+def typed_text(message):
+    """What the user typed. With attached files the app puts a file list in front: '# Files mentioned by
+    the user: ... ## My request: <typed text>'."""
+    if message.lstrip().startswith('# Files '):
+        m = re.search(r'^## My request[^\n]*:[ \t]*$', message, re.M)
+        if m:
+            return message[m.end():]
+    return message
+
+
+def same_prompt(message, prompt):
+    """True only if the whole text is the same (line breaks and spacing aside)."""
+    return squash(typed_text(message)) == squash(prompt)
+
+
+def looks_edited(message, prompt):
+    """True if message may be an edited version of prompt: most three-character pieces of the shorter text
+    are in the other. Only used to decide when to ask the user, never to accept an answer."""
+    a, b = [{t[i:i + 3] for i in range(len(t) - 2)} for t in (squash(typed_text(message)), squash(prompt))]
+    small = min(len(a), len(b))
+    return small >= 5 and len(a & b) >= 0.6 * small
+
+
+def record_name(path):
+    return os.path.basename(path).split('.jsonl')[0]
+
+
+def record_names():
+    """Names of all session records. Codex packs old ones into .jsonl.zst and can unpack them again, so a
+    .jsonl file that was not there before is not always a new thread."""
+    return {record_name(p) for p in glob.glob(os.path.join(SESSIONS, '**', '*.jsonl*'), recursive=True)}
+
+
+def new_app_threads(folder, before):
+    """Threads the user started in the app in this folder since `before` (a record_names() result).
+    Background runs (codex exec) and subagents are left out."""
+    threads = []
+    for p in glob.glob(os.path.join(SESSIONS, '**', '*.jsonl'), recursive=True):
+        if record_name(p) in before:
+            continue
+        info = parse_rollout(p)
+        source = info['source'] or ''
+        if norm(info['cwd']) == norm(folder) and source != 'exec' and 'subagent' not in source and info['user_messages']:
+            threads.append(info)
+    return threads
+
+
+def describe(info):
+    return {'session_id': info['session_id'], 'finished': info['finished'],
+            'first_message': squash(typed_text(info['user_messages'][0]))[:160]}
+
+
 def open_link(url):
     os.startfile(url)  # Windows: hands the codex:// link to the desktop app
 
@@ -404,7 +463,8 @@ def cmd_visible_followup(a, prompt):
     path = rollout_path(a.session_id)
     if not path:
         die('no session record found for %s under %s' % (a.session_id, SESSIONS))
-    n_before = len(parse_rollout(path)['answers'])
+    info = parse_rollout(path)
+    n_answers, n_messages = len(info['answers']), len(info['user_messages'])
     open_link(prefill_url(thread_link(a.session_id), {'prompt': prompt}))
     res = {'mode': 'visible-continue', 'session_id': a.session_id,
            'note': 'Opened the thread in the Codex app with the follow-up prefilled; it runs after the user presses Send.'}
@@ -412,32 +472,20 @@ def cmd_visible_followup(a, prompt):
         deadline = time.time() + a.wait
         while time.time() < deadline:
             info = parse_rollout(path)
-            if info['finished'] and len(info['answers']) > n_before:
-                res.update(model=info['model'], effort=info['effort'], answer=info['answers'][-1])
+            if info['finished'] and len(info['answers']) > n_answers:
+                sent = info['user_messages'][n_messages:]
+                matched = any(same_prompt(m, prompt) for m in sent)
+                res.update(model=info['model'], effort=info['effort'], prompt_matched=matched,
+                           answer=info['answers'][-1])
+                if not matched:
+                    res['warning'] = ('this answers a different message than the prefilled one: edited before '
+                                      'sending, or another message was sent first')
+                    res['sent_message'] = squash(typed_text(sent[-1]))[:160] if sent else None
                 break
-            time.sleep(5)
+            time.sleep(POLL_SECONDS)
         else:
             res['status'] = 'no new answer yet: the user has probably not pressed Send'
     out(res)
-
-
-def find_new_thread(folder, prompt, t0):
-    """The app thread started after t0 in this folder; prefer the one whose first message matches the prompt
-    (the user may have edited it, so fall back to the newest). Returns (matched, info) or None."""
-    key = prompt[:40]
-    cands = []
-    for p in glob.glob(os.path.join(SESSIONS, '**', '*.jsonl'), recursive=True):
-        if os.path.getmtime(p) < t0 - 5 or os.path.getctime(p) < t0 - 5:
-            continue
-        info = parse_rollout(p)
-        if norm(info['cwd']) != norm(folder) or 'subagent' in (info['source'] or ''):
-            continue
-        match = any(key and key in u for u in info['user_messages'])
-        cands.append((match, os.path.getctime(p), info))
-    if not cands:
-        return None
-    match, _, info = max(cands, key=lambda c: (c[0], c[1]))
-    return match, info
 
 
 def cmd_visible(a):
@@ -448,24 +496,45 @@ def cmd_visible(a):
         die('give --project (new thread) or --session (follow-up in an existing thread)')
     folder, project = resolve_project(a.project)
     url = prefill_url('codex://threads/new', {'path': folder, 'prompt': prompt})
-    t0 = time.time()
+    before = record_names()
     open_link(url)
     res = {'mode': 'visible', 'project': project, 'folder': folder,
            'note': 'Opened a prefilled new thread in the Codex app. It runs with the model selected there, '
                    'and only after the user presses Send.'}
     if a.no_wait:
         return out(res)
-    found = None
-    while time.time() < t0 + a.wait:
-        found = find_new_thread(folder, prompt, t0)
-        if found and found[1]['finished'] and found[1]['answers']:
-            match, info = found
-            res.update(session_id=info['session_id'], model=info['model'], effort=info['effort'],
-                       prompt_matched=match, answer=info['answers'][-1], open_link=thread_link(info['session_id']))
+    # The link does not tell us the new thread's id, so find it by its first message. An answer is returned
+    # only if exactly one new thread has exactly this prompt; otherwise the user has to say which one it is.
+    ask = 'needs confirmation, no answer returned: %s Ask the user which candidate is theirs, then use read SESSION_ID.'
+    deadline = time.time() + a.wait
+    edited_since = None
+    while True:
+        threads = new_app_threads(folder, before)
+        exact = [t for t in threads if same_prompt(t['user_messages'][0], prompt)]
+        if any(t['finished'] and t['answers'] for t in exact):
+            if len(exact) == 1:
+                info = exact[0]
+                res.update(session_id=info['session_id'], model=info['model'], effort=info['effort'],
+                           prompt_matched=True, answer=info['answers'][-1], open_link=thread_link(info['session_id']))
+            else:
+                res.update(status=ask % 'several new threads have exactly this prompt.',
+                           candidates=[describe(t) for t in exact])
             return out(res)
-        time.sleep(5)
-    if found:
-        res.update(session_id=found[1]['session_id'], status='still running when waiting stopped; use read later')
+        edited = [] if exact else [t for t in threads if t['finished'] and looks_edited(t['user_messages'][0], prompt)]
+        if edited:
+            edited_since = edited_since or time.time()
+            if time.time() - edited_since >= EDIT_GRACE_SECONDS:
+                res.update(status=ask % 'a finished thread looks like an edited version of the prompt.',
+                           candidates=[describe(t) for t in edited])
+                return out(res)
+        if time.time() >= deadline:
+            break
+        time.sleep(POLL_SECONDS)
+    if len(exact) == 1:
+        res.update(session_id=exact[0]['session_id'], status='still running when waiting stopped; use read later')
+    elif threads:
+        res.update(status=ask % 'no single new thread has exactly this prompt (not sent yet, or edited first).',
+                   candidates=[describe(t) for t in exact or threads])
     else:
         res['status'] = 'no new thread found: the user has probably not pressed Send yet'
     out(res)

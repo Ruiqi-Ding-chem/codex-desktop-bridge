@@ -278,19 +278,112 @@ class TestVisible(Base):
     def test_needs_project_or_session(self):
         self.assertIn('--project', self.call('visible', '--prompt', 'x', '--no-wait')['error'])
 
-    def test_find_new_thread_prefers_matching_prompt(self):
+
+class TestVisibleAnswers(Base):
+    """Visible mode must never return the answer of another thread."""
+    PROMPT = 'Read only: do not modify any files. Review chapter 2 and list the three weakest arguments.'
+
+    def setUp(self):
+        super().setUp()
+        self._times = ct.POLL_SECONDS, ct.EDIT_GRACE_SECONDS
+        ct.POLL_SECONDS, ct.EDIT_GRACE_SECONDS = 0.01, 0.05
+
+    def tearDown(self):
+        ct.POLL_SECONDS, ct.EDIT_GRACE_SECONDS = self._times
+        super().tearDown()
+
+    def thread(self, name, text, answer=None, source='vscode', cwd=None):
+        """Write a made-up record of a thread; without an answer it is still running."""
+        events = [
+            {'type': 'session_meta', 'payload': {'id': name, 'cwd': cwd or self.work, 'source': source}},
+            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
+            {'type': 'event_msg', 'payload': {'type': 'item_completed', 'item': {
+                'type': 'UserMessage', 'content': [{'type': 'text', 'text': text}]}}}]
+        if answer is not None:
+            events.append({'type': 'event_msg', 'payload': {'type': 'task_complete', 'last_agent_message': answer}})
+        write_jsonl(os.path.join(self.home, 'sessions', '2026', '01', '02', 'rollout-%s.jsonl' % name), events)
+
+    def visible(self, *threads, wait='1'):
+        """Run `visible`; the given threads appear as soon as the link is opened."""
+        ct.open_link = lambda url: [self.thread(*t[:3], **(t[3] if len(t) > 3 else {})) for t in threads]
+        return self.call('visible', '--project', 'Thesis', '--prompt', self.PROMPT, '--wait', wait)
+
+    def assert_asks(self, res, *candidates):
+        self.assertNotIn('answer', res)
+        self.assertIn('needs confirmation', res['status'])
+        self.assertEqual(sorted(c['session_id'] for c in res['candidates']), sorted(candidates))
+
+    def test_own_thread(self):
+        res = self.visible(('mine', self.PROMPT, 'MY ANSWER'), ('other', 'Something else', 'OTHER'))
+        self.assertEqual((res['session_id'], res['answer'], res['prompt_matched']), ('mine', 'MY ANSWER', True))
+
+    def test_spacing_and_attached_files_do_not_matter(self):
+        sent = '# Files mentioned by the user:\n\n## a.pdf: C:/a.pdf\n\n## My request:\n' + self.PROMPT.replace('. ', '.\n')
+        self.assertEqual(self.visible(('mine', sent, 'MY ANSWER'))['answer'], 'MY ANSWER')
+
+    def test_not_sent_yet_and_unrelated_thread_finishes(self):
+        self.assert_asks(self.visible(('other', 'What is a transition state?', 'OTHER')), 'other')
+
+    def test_background_run_and_subagent_are_ignored(self):
+        res = self.visible(('bg', self.PROMPT, 'OTHER', {'source': 'exec'}),
+                           ('sub', self.PROMPT, 'OTHER', {'source': {'subagent': 'review'}}))
+        self.assertNotIn('answer', res)
+        self.assertIn('no new thread found', res['status'])
+
+    def test_other_folder_is_ignored(self):
+        self.assertIn('no new thread found', self.visible(('other', self.PROMPT, 'OTHER', {'cwd': self.work2}))['status'])
+
+    def test_same_beginning_is_not_a_match(self):
+        other = self.PROMPT.replace('chapter 2', 'chapter 5')
+        res = self.visible(('mine', self.PROMPT, 'MY ANSWER'), ('other', other, 'OTHER'))
+        self.assertEqual(res['answer'], 'MY ANSWER')
+        shutil.rmtree(os.path.join(self.home, 'sessions', '2026', '01', '02'))
+        self.assert_asks(self.visible(('other', other, 'OTHER')), 'other')
+
+    def test_longer_prompt_that_contains_mine_is_not_a_match(self):
+        self.assert_asks(self.visible(('other', self.PROMPT + ' Then do chapter 3.', 'OTHER')), 'other')
+
+    def test_own_thread_still_running(self):
+        res = self.visible(('mine', self.PROMPT), ('other', self.PROMPT.replace('2', '5'), 'OTHER'))
+        self.assertNotIn('answer', res)
+        self.assertEqual(res['session_id'], 'mine')
+        self.assertIn('still running', res['status'])
+
+    def test_two_threads_with_the_same_prompt(self):
+        self.assert_asks(self.visible(('a', self.PROMPT, 'A'), ('b', self.PROMPT, 'B')), 'a', 'b')
+
+    def test_edited_prompt_asks_before_the_wait_is_over(self):
         import time
         t0 = time.time()
-        other = os.path.join(self.home, 'sessions', '2026', '01', '02', 'rollout-x-0190a1b2-0000-0000-0000-00000000000a.jsonl')
-        mine = os.path.join(self.home, 'sessions', '2026', '01', '02', 'rollout-x-0190a1b2-0000-0000-0000-00000000000b.jsonl')
-        for path, sid, text in ((mine, 'b', 'Draft an abstract'), (other, 'a', 'Something else')):
-            write_jsonl(path, [
-                {'type': 'session_meta', 'payload': {'id': sid, 'cwd': self.work, 'source': 'vscode'}},
-                {'type': 'event_msg', 'payload': {'type': 'item_completed', 'item': {
-                    'type': 'UserMessage', 'content': [{'type': 'text', 'text': text}]}}}])
-        matched, info = ct.find_new_thread(self.work, 'Draft an abstract', t0)
-        self.assertTrue(matched)
-        self.assertEqual(info['session_id'], 'b')
+        res = self.visible(('mine', self.PROMPT + ' Answer in Chinese.', 'MY ANSWER'), wait='30')
+        self.assertLess(time.time() - t0, 10)
+        self.assert_asks(res, 'mine')
+        self.assertIn('Answer in Chinese', res['candidates'][0]['first_message'])
+
+    def test_unpacked_old_record_is_not_new(self):
+        folder = os.path.join(self.home, 'sessions', '2025', '12', '01')
+        os.makedirs(folder)
+        open(os.path.join(folder, 'rollout-old.jsonl.zst'), 'w').close()
+        self.assertIn('no new thread found', self.visible(('old', self.PROMPT, 'OLD ANSWER'))['status'])
+
+    def test_followup_flags_a_different_message(self):
+        def send(text):
+            def opened(url):
+                with open(self.rollout, 'a', encoding='utf-8') as f:
+                    for p in ({'type': 'task_started'},
+                              {'type': 'item_completed', 'item': {'type': 'UserMessage', 'content': [{'type': 'text', 'text': text}]}},
+                              {'type': 'task_complete', 'last_agent_message': 'reply to ' + text}):
+                        f.write(json.dumps({'type': 'event_msg', 'payload': p}) + '\n')
+            return opened
+        ct.open_link = send('Make it shorter')
+        res = self.call('visible', '--session', SID, '--prompt', 'Make it shorter', '--wait', '5')
+        self.assertEqual((res['answer'], res['prompt_matched']), ('reply to Make it shorter', True))
+        self.assertNotIn('warning', res)
+        ct.open_link = send('Unrelated question')
+        res = self.call('visible', '--session', SID, '--prompt', 'Add a title', '--wait', '5')
+        self.assertFalse(res['prompt_matched'])
+        self.assertIn('different message', res['warning'])
+        self.assertEqual(res['sent_message'], 'Unrelated question')
 
 
 class TestSetup(Base):

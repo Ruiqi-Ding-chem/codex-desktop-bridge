@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 (unreleased)
+
+- Fixed: visible mode could return the answer of another thread. If no new thread matched the prompt, it took the newest one in the folder, including background runs, and it compared only the first 40 characters. It now compares the whole prompt, ignores background runs, and returns no answer unless exactly one new thread matches; otherwise it lists the candidates so the user can say which one is theirs.
+- A visible follow-up reports `prompt_matched`, with a warning when the answer is to a different message than the prefilled one.
+- Background mode was not affected: it uses the session id that Codex reports.
+
 ## 0.1.1 (unreleased)
 
 - `models` and `doctor` report the Codex client version and add a note when it differs from the last tested one (0.177.3), as a reminder to re-check the model list, the app's default model and whether background threads stay out of the thread list.

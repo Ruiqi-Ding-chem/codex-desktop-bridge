@@ -1,7 +1,7 @@
 {
   "name": "codex-desktop-bridge",
   "description": "Let Claude Code hand tasks to the OpenAI Codex desktop app on Windows and bring the answers back: background runs with a chosen model and effort, or a prompt prefilled in the app for you to check and send.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": {
     "name": "Ruiqi Ding",
     "url": "https://github.com/Ruiqi-Ding-chem"

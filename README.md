@@ -56,7 +56,7 @@ python -I "$env:USERPROFILE\.claude\skills\codex-bridge\scripts\codex_task.py" d
 ## How it works
 
 - **Background mode** runs `codex exec` (and `codex exec resume` for follow-ups) with the model, reasoning effort, sandbox and working folder you choose. The prompt goes in on stdin as UTF-8, so long or non-English prompts are safe. The answer, model and effort are read from Codex's own session record in `~/.codex/sessions`.
-- **Visible mode** opens a `codex://threads/new?path=…&prompt=…` link, so the app shows a new thread in the right project with the prompt filled in. The script waits for you to press Send and then picks up the answer the same way.
+- **Visible mode** opens a `codex://threads/new?path=…&prompt=…` link, so the app shows a new thread in the right project with the prompt filled in. The script waits for you to press Send, finds the new thread by its first message, and picks up the answer the same way. It returns an answer only if exactly one new thread in that folder has exactly the prefilled prompt. If you edited the prompt before sending, Claude asks you which thread is yours.
 - **Project names** come from the app's local database, opened read-only.
 
 The script prints JSON for Claude to read. It writes nothing itself: Codex keeps its usual session record, and changes files only if Claude passes `--sandbox workspace-write`, which the skill reserves for tasks where you asked Codex to edit files.
